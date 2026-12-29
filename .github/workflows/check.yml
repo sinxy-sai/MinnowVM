@@ -1,0 +1,16 @@
+name: Check MinnowVM
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make -j2 test
+      - name: Check memory accesses and arithmetic
+        run: |
+          g++ -std=c++20 -Isrc -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all tests/test.cpp src/{cpu,board,fdt}.cpp -o build/check
+          build/check
