@@ -1,4 +1,5 @@
 #include "control.hpp"
+#include "options.hpp"
 #include "vm.hpp"
 #include <algorithm>
 #include <charconv>
@@ -11,30 +12,28 @@
 #include <unistd.h>
 
 using namespace minnow;
-struct Options {
-    std::string kernel, disk, dtb, args = "console=ttyS0 earlycon=uart8250,mmio,0x10000000";
-    u32 memory = 64;
-    u64 limit = 0;
-    int network = -1, control = -1;
-    bool managed = false;
-};
 
 static Options parse(int argc, char **argv) {
     Options o;
     for (int i = 1; i < argc; i++) {
         std::string k = argv[i];
         if (k == "--version") {
-            std::cout << "MinnowVM 0.2.0 rv32ima\n";
+            std::cout << "MinnowVM 0.3.0 rv32ima + optional x86_64\n";
             std::exit(0);
         }
         if (k == "--help") {
             std::cout << "minnowvm --kernel FILE [--memory MiB] [--disk FILE] [--dtb FILE]\n"
                          "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
-                         "         [--control-fd FD]\n";
+                         "         [--control-fd FD] [--data-disk FILE]\n         [--arch x86_64 "
+                         "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n";
             std::exit(0);
         }
         if (k == "--managed") {
             o.managed = true;
+            continue;
+        }
+        if (k == "--incoming") {
+            o.incoming = true;
             continue;
         }
         if (++i == argc)
@@ -48,6 +47,20 @@ static Options parse(int argc, char **argv) {
         };
         if (k == "--kernel")
             o.kernel = v;
+        else if (k == "--data-disk")
+            o.data_disk = v;
+        else if (k == "--arch")
+            o.arch = v;
+        else if (k == "--cpus")
+            number(o.cpus);
+        else if (k == "--accel")
+            o.accel = v;
+        else if (k == "--initrd")
+            o.initrd = v;
+        else if (k == "--mac")
+            o.mac = v;
+        else if (k == "--qemu")
+            o.qemu = v;
         else if (k == "--disk")
             o.disk = v;
         else if (k == "--dtb")
@@ -67,8 +80,14 @@ static Options parse(int argc, char **argv) {
         } else
             throw std::runtime_error("unknown argument " + k);
     }
-    if (o.kernel.empty() || o.memory < 2 || o.memory > 512 || o.args.size() > 4096)
-        throw std::runtime_error("provide --kernel FILE and 2..512 MiB of RAM");
+    if (o.kernel.empty() || o.args.size() > 4096 || (o.arch != "rv32" && o.arch != "x86_64"))
+        throw std::runtime_error("expected --kernel FILE and --arch rv32 or x86_64");
+    if (o.arch == "rv32") {
+        if (o.memory < 2 || o.memory > 512 || o.cpus != 1 || o.incoming || !o.initrd.empty())
+            throw std::runtime_error("RV32 requires a flat image, one CPU and 2..512 MiB");
+        if (o.args.empty())
+            o.args = "console=ttyS0 earlycon=uart8250,mmio,0x10000000";
+    }
     if (o.control >= 0 && o.control == o.network)
         throw std::runtime_error("control and network must be separate");
     return o;
@@ -87,6 +106,8 @@ static std::vector<u8> load(const std::string &path, size_t limit) {
 
 int main(int argc, char **argv) try {
     auto o = parse(argc, argv);
+    if (o.arch == "x86_64")
+        runX86(o);
     // A connected control socket is a process-level lifeline even when the
     // monitor is PID 1 or the individual thread that forked us exits.
     if (o.managed && o.control < 0) {
@@ -96,6 +117,8 @@ int main(int argc, char **argv) try {
     Board board(o.memory << 20);
     if (!o.disk.empty())
         board.attach(o.disk);
+    if (!o.data_disk.empty())
+        board.volume.attach(o.data_disk);
     board.network = o.network;
     Cpu cpu(board);
     auto tree = o.dtb.empty() ? make_dtb(board.ram.size(), o.args) : load(o.dtb, 65536);

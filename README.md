@@ -7,7 +7,7 @@
 
 # MinnowVM
 
-MinnowVM 是用 C++20 编写的单核 RV32IMA 整机解释器。它直接执行客机指令，在没有 KVM 的 Linux 宿主上也能启动 RISC-V NOMMU Linux。可以独立使用，也可以由 [ReefVirt](https://github.com/sinxy-sai/ReefVirt) 托管，接入 [ShoalStack](https://github.com/sinxy-sai/ShoalStack)。
+MinnowVM 是用 C++20 编写的虚拟机运行器，默认使用自研单核 RV32IMA 整机解释器，可选 QEMU x86_64 后端。它直接执行客机指令，在没有 KVM 的 Linux 宿主上也能启动 RISC-V NOMMU Linux。可以独立使用，也可以由 [ReefVirt](https://github.com/sinxy-sai/ReefVirt) 托管，接入 [ShoalStack](https://github.com/sinxy-sai/ShoalStack)。
 
 ## 三分钟试跑
 
@@ -61,11 +61,11 @@ build/minnowvm --kernel build/Image --memory 64 --bootargs 'console=ttyS0 rdinit
 
 ## 适用范围
 
-这是用于研究和可信镜像实验的机器模型。当前没有 S 模式、地址转换、浮点、压缩指令、SMP 或 x86 支持，也不提供 QEMU 命令行兼容层。磁盘和网卡是本项目的简化 MMIO 设备，Harbor 可使用它们，上述 Linux 测试内核没有配套驱动。禁止将模拟器视作不可信代码的安全隔离边界。
+这是用于研究和可信镜像实验的机器模型。自研 RV32 引擎没有 S 模式、地址转换、浮点、压缩指令或 SMP 支持，也不提供 QEMU 命令行兼容层。磁盘和网卡是本项目的简化 MMIO 设备，Harbor 可使用它们，上述 Linux 测试内核没有配套驱动。禁止将模拟器视作不可信代码的安全隔离边界。
 
 图标保留在 [assets](assets)、[png](png) 和 [backgrounds](backgrounds)，[预览浅色与深色版本](MinnowVM-Preview.png)。
 
-## 受管客机的握手和暂停
+## 受管 RV32 客机的握手和暂停
 
 从 0.2 起，监管程序可以通过 `--control-fd N` 传入一个已连接、私有的 Unix 流套接字。描述符编号至少为 3，须与数据报端口分开。协议只使用单字节，不解析客机输出。
 
@@ -78,3 +78,20 @@ build/minnowvm --kernel build/Image --memory 64 --bootargs 'console=ttyS0 rdinit
 每条命令均应等待确认再发送下一条。未收到 `R` 就断开表示启动未确认。断开或非法命令会结束进程，包括暂停期间。连接控制通道时，进程使用该连接判断监管程序是否存活。未传入通道时，原有命令行保持可用。只有通过控制通道暂停才能冻结客机时钟。
 
 磁盘读失败时扇区缓冲区清零。同步命令针对整张磁盘，即使此前选中过越界的 LBA，也能独立同步之前的写入。
+
+## 可选 x86_64 和第二块盘
+
+0.3 可调用本机的 qemu-system-x86_64（验证版本 10.0）。x86 的 MMU、多核、VirtIO 设备和迁移协议由 QEMU 提供。使用同版本的 Debian amd64 cloud 内核、模块目录及静态 BusyBox，可用 cpio、gzip、xz 在本地生成测试镜像。示例提供无密码的 root 串口，只用于隔离的实验环境。
+
+```bash
+scripts/x86-images.sh /boot/vmlinuz-$KVER /lib/modules/$KVER /bin/busybox build/images
+truncate -s 16M build/x86.raw
+build/minnowvm --arch x86_64 --memory 256 --cpus 2 --accel auto \
+  --kernel build/images/debian.x86 --initrd build/images/debian.initrd --disk build/x86.raw
+```
+
+自动模式按 KVM、TCG 的顺序尝试。可指定 `--accel kvm` 禁止回退，或用 `--accel tcg` 在无硬件虚拟化的机器上运行。支持 1 至 16 个 vCPU。串口看到 GUEST-READY 后可检查 /proc/cpuinfo、/dev/vda 和 ip link。独立运行时只有隔离的用户态网卡，网络示例按 ReefVirt 双网卡布置。
+
+x86 模式的 `--net-fd` 使用连接好的流套接字，每帧带四字节网络序长度。第一张卡接入项目网络，第二张卡用隔离的用户网络，受管模式通过 QMP 控制入站转发。传入 `--control-fd` 时等待 QMP 的 qmp_capabilities 和 cont，`--incoming` 另需 migrate-incoming。控制套接字只允许可信监管端访问。
+
+`--data-disk FILE` 在 x86 双盘配置下提供 /dev/vdb，在 RV32 上提供与第一块盘相同的 MMIO 接口，地址为 0x10003000。Harbor 的 `?` 读取第二块盘计数，`+` 改写其首扇区。请只在空白测试盘上使用。
