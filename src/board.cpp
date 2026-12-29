@@ -131,13 +131,17 @@ u32 Board::mmio(u32 addr, int width, bool write, u32 val) {
         if (write) {
             const off_t pos = off_t(lba) * 512;
             result = 1;
-            if (lba < sectors) {
-                if (val == 1)
-                    result = pread(disk, sector.data(), 512, pos) != 512;
-                if (val == 2)
-                    result = pwrite(disk, sector.data(), 512, pos) != 512;
-                if (val == 3)
-                    result = fdatasync(disk) != 0;
+            if (val == 1) {
+                if (lba < sectors)
+                    result = pread(disk, sector.data(), sector.size(), pos) != 512;
+                // Never expose stale bytes on a short read or invalid sector.
+                if (result)
+                    sector.fill(0);
+            } else if (val == 2 && lba < sectors) {
+                result = pwrite(disk, sector.data(), sector.size(), pos) != 512;
+            } else if (val == 3 && disk >= 0) {
+                // A flush applies to the whole disk even after a failed seek.
+                result = fdatasync(disk) != 0;
             }
         }
         return result;

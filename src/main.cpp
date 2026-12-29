@@ -1,3 +1,4 @@
+#include "control.hpp"
 #include "vm.hpp"
 #include <algorithm>
 #include <charconv>
@@ -14,7 +15,7 @@ struct Options {
     std::string kernel, disk, dtb, args = "console=ttyS0 earlycon=uart8250,mmio,0x10000000";
     u32 memory = 64;
     u64 limit = 0;
-    int network = -1;
+    int network = -1, control = -1;
     bool managed = false;
 };
 
@@ -23,12 +24,13 @@ static Options parse(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         std::string k = argv[i];
         if (k == "--version") {
-            std::cout << "MinnowVM 0.1.0 rv32ima\n";
+            std::cout << "MinnowVM 0.2.0 rv32ima\n";
             std::exit(0);
         }
         if (k == "--help") {
             std::cout << "minnowvm --kernel FILE [--memory MiB] [--disk FILE] [--dtb FILE]\n"
-                         "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n";
+                         "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
+                         "         [--control-fd FD]\n";
             std::exit(0);
         }
         if (k == "--managed") {
@@ -58,11 +60,17 @@ static Options parse(int argc, char **argv) {
             number(o.limit);
         else if (k == "--net-fd")
             number(o.network);
-        else
+        else if (k == "--control-fd") {
+            number(o.control);
+            if (o.control < 3)
+                throw std::runtime_error("expected a supervisor descriptor >= 3");
+        } else
             throw std::runtime_error("unknown argument " + k);
     }
     if (o.kernel.empty() || o.memory < 2 || o.memory > 512 || o.args.size() > 4096)
         throw std::runtime_error("provide --kernel FILE and 2..512 MiB of RAM");
+    if (o.control >= 0 && o.control == o.network)
+        throw std::runtime_error("control and network must be separate");
     return o;
 }
 
@@ -79,7 +87,9 @@ static std::vector<u8> load(const std::string &path, size_t limit) {
 
 int main(int argc, char **argv) try {
     auto o = parse(argc, argv);
-    if (o.managed) {
+    // A connected control socket is a process-level lifeline even when the
+    // monitor is PID 1 or the individual thread that forked us exits.
+    if (o.managed && o.control < 0) {
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() == 1)
             throw std::runtime_error("missing supervisor");
     }
@@ -93,19 +103,28 @@ int main(int argc, char **argv) try {
     std::copy(tree.begin(), tree.end(), board.ram.begin() + dtpos);
     cpu.x[11] = base + dtpos;
     {
-        auto data = load(o.kernel, dtpos);
-        std::copy(data.begin(), data.end(), board.ram.begin());
+        // Read directly into guest memory. Avoid a second image-sized allocation.
+        std::ifstream f(o.kernel, std::ios::binary | std::ios::ate);
+        auto size = f.tellg();
+        if (!f || size < 4 || size_t(size) > dtpos)
+            throw std::runtime_error("missing, truncated or oversized kernel");
+        f.seekg(0);
+        if (!f.read(reinterpret_cast<char *>(board.ram.data()), size))
+            throw std::runtime_error("cannot read kernel");
     }
     using namespace std::chrono;
-    const auto start = steady_clock::now();
+    Control control(o.control);
+    GuestClock clock;
     while (!board.off) {
-        const auto elapsed = steady_clock::now() - start;
-        board.time = duration_cast<duration<u64, std::ratio<1, frequency>>>(elapsed).count();
+        board.time = clock.ticks();
         board.poll_io();
         cpu.batch(o.limit ? std::min<u64>(4096, o.limit - cpu.cycles) : 4096);
         std::fflush(stdout);
         if (o.limit && cpu.cycles >= o.limit && !board.off)
             return 124;
+        // Never report a failed image load, disk lock or first batch as a running VM.
+        if (!board.off)
+            control.boundary(clock);
         if (board.idle) {
             std::this_thread::sleep_for(microseconds(250));
             // A permitted spurious WFI wake keeps instruction budgets observable.
