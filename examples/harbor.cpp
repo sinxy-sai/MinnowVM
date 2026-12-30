@@ -30,11 +30,12 @@ void print(std::string s) {
     }
 }
 int main() {
-    lui(1, 0x10000000); // UART
-    lui(2, 0x10001000); // disk
-    lui(3, 0x10002000); // virtual switch
-    lui(4, 0x0200c000); // mtime + 8
-    lui(5, 0x02004000); // mtimecmp
+    lui(1, 0x10000000);  // UART
+    lui(2, 0x10001000);  // disk
+    lui(3, 0x10002000);  // virtual switch
+    lui(14, 0x10003000); // optional portable data disk
+    lui(4, 0x0200c000);  // mtime + 8
+    lui(5, 0x02004000);  // mtimecmp
     lui(12, 0x18000);
     add(6, 0, 128);
     code.push_back(0x30431073); // csrw mie,x6 (wake WFI)
@@ -51,6 +52,10 @@ int main() {
     store(7, 2, 8);
     print("Data disk online\r\n");
     label("ready");
+    load(8, 14);
+    branch(8, 0, "prompt");
+    print("Volume: ? read, + increment demo counter\r\n");
+    label("prompt");
     print("Type to echo, # boot count (low digit), @ broadcast, ! halt\r\n> ");
     label("read");
     load(7, 3, 8);
@@ -68,7 +73,39 @@ int main() {
     branch(6, 7, "ping");
     add(7, 0, '#');
     branch(6, 7, "boots");
+    add(7, 0, '?');
+    branch(6, 7, "volume");
+    add(7, 0, '+');
+    branch(6, 7, "volume");
     store(6, 1, 0, 0);
+    branch(0, 0, "read");
+    label("volume");
+    load(8, 14);
+    branch(8, 0, "nodisk");
+    add(7, 0, 1);
+    store(7, 14, 8);
+    load(7, 14, 8);
+    branch(7, 0, "nodisk", true);
+    load(15, 14, 512);
+    add(7, 0, '?');
+    branch(6, 7, "value");
+    add(15, 15, 1);
+    store(15, 14, 512);
+    for (word cmd : {2, 3}) {
+        add(7, 0, cmd);
+        store(7, 14, 8);
+        load(7, 14, 8);
+        branch(7, 0, "nodisk", true);
+    }
+    label("value");
+    print("volume=");
+    add(7, 0, 10);
+    code.push_back(0x0277f333); // remu x6,x15,x7
+    add(6, 6, '0');
+    store(6, 1, 0, 0);
+    branch(0, 0, "read");
+    label("nodisk");
+    print("volume unavailable");
     branch(0, 0, "read");
     label("boots");
     add(7, 0, 10);

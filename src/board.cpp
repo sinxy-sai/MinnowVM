@@ -10,11 +10,11 @@
 #include <unistd.h>
 
 namespace minnow {
-Board::~Board() {
+Disk::~Disk() {
     if (disk >= 0)
         close(disk);
 }
-void Board::attach(const std::string &path) {
+void Disk::attach(const std::string &path) {
     disk = open(path.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     struct stat st{};
     if (disk < 0 || fstat(disk, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
@@ -120,28 +120,10 @@ u32 Board::mmio(u32 addr, int width, bool write, u32 val) {
             deadline = (u64(val) << 32) | u32(deadline);
         return deadline >> 32;
     }
-    if (addr == block)
-        return sectors;
-    if (addr == block + 4) {
-        if (write)
-            lba = val;
-        return lba;
-    }
-    if (addr == block + 8) {
-        if (write) {
-            const off_t pos = off_t(lba) * 512;
-            result = 1;
-            if (lba < sectors) {
-                if (val == 1)
-                    result = pread(disk, sector.data(), 512, pos) != 512;
-                if (val == 2)
-                    result = pwrite(disk, sector.data(), 512, pos) != 512;
-                if (val == 3)
-                    result = fdatasync(disk) != 0;
-            }
-        }
-        return result;
-    }
+    if (addr - block < 1024)
+        return system.access(addr, width, write, val);
+    if (addr - (block + 0x2000) < 1024)
+        return volume.access(addr, width, write, val);
     if (addr == nic)
         return network >= 0;
     if (addr == nic + 4) {
@@ -162,12 +144,47 @@ u32 Board::mmio(u32 addr, int width, bool write, u32 val) {
             std::memcpy(&out, bytes + offset, width);
         return out;
     };
-    if (addr - (block + 512) < sector.size())
-        return window(sector.data(), addr - block - 512);
     if (addr - (nic + 512) < packet.size())
         return window(packet.data(), addr - nic - 512);
     if (addr - (nic + 2048) < received.size())
         return window(received.data(), addr - nic - 2048);
+    throw Fault{write ? 7u : 5u, addr};
+}
+u32 Disk::access(u32 addr, int width, bool write, u32 val) {
+    u32 offset = addr & 4095;
+    if (offset == 0)
+        return sectors;
+    if (offset == 4) {
+        if (write)
+            lba = val;
+        return lba;
+    }
+    if (offset == 8) {
+        if (write) {
+            const off_t pos = off_t(lba) * 512;
+            result = 1;
+            if (val == 1) {
+                if (lba < sectors)
+                    result = pread(disk, sector.data(), sector.size(), pos) != 512;
+                // Never expose stale bytes on a short read or invalid sector.
+                if (result)
+                    sector.fill(0);
+            } else if (val == 2 && lba < sectors) {
+                result = pwrite(disk, sector.data(), sector.size(), pos) != 512;
+            } else if (val == 3 && disk >= 0) {
+                // A flush applies to the whole disk even after a failed seek.
+                result = fdatasync(disk) != 0;
+            }
+        }
+        return result;
+    }
+    if (offset >= 512 && offset + width <= 1024) {
+        if (write)
+            std::memcpy(sector.data() + (offset - 512), &val, width);
+        else
+            std::memcpy(&val, sector.data() + (offset - 512), width);
+        return val;
+    }
     throw Fault{write ? 7u : 5u, addr};
 }
 } // namespace minnow

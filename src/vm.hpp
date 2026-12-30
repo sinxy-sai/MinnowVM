@@ -19,11 +19,23 @@ struct Fault {
 };
 std::vector<u8> make_dtb(u32 ram, const std::string &args);
 
-class Board {
+class Disk {
     std::array<u8, 512> sector{};
-    std::array<u8, 1536> packet{}, received{};
     int disk = -1;
-    u32 sectors = 0, lba = 0, result = 0, pending = 0;
+    u32 sectors = 0, lba = 0, result = 0;
+
+  public:
+    Disk() = default;
+    Disk(const Disk &) = delete;
+    Disk &operator=(const Disk &) = delete;
+    ~Disk();
+    void attach(const std::string &path);
+    u32 access(u32 offset, int width, bool write, u32 val);
+};
+class Board {
+    Disk system;
+    std::array<u8, 1536> packet{}, received{};
+    u32 pending = 0;
     u8 lcr = 0, ier = 0, scratch = 0;
     u32 mmio(u32 addr, int width, bool write, u32 val);
 
@@ -36,8 +48,8 @@ class Board {
     bool off = false, idle = false;
     explicit Board(u32 bytes) : ram(bytes) {}
     Board(const Board &) = delete;
-    ~Board();
-    void attach(const std::string &path);
+    Disk volume;
+    void attach(const std::string &path) { system.attach(path); }
     void poll_io();
     u32 read(u32 addr, int width);
     void write(u32 addr, int width, u32 val);

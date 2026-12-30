@@ -1,3 +1,4 @@
+#include "control.hpp"
 #include "vm.hpp"
 #include <cassert>
 #include <cstdio>
@@ -73,5 +74,20 @@ int main() {
     bus.write(block + 4, 4, 2);
     bus.write(block + 8, 4, 1);
     assert(bus.read(block + 8, 4) == 1);
+    assert(bus.read(block + 512, 4) == 0);
+    bus.write(block + 8, 4, 3);
+    assert(bus.read(block + 8, 4) == 0);
+    using namespace std::chrono_literals;
+    auto origin = std::chrono::steady_clock::time_point{};
+    GuestClock clock(origin);
+    clock.pause(origin + 3s);
+    clock.pause(origin + 7s);
+    assert(clock.ticks(origin + 8s) == 3 * frequency);
+    clock.resume(origin + 11s);
+    clock.resume(origin + 13s);
+    assert(clock.ticks(origin + 15s) == 7 * frequency);
+    clock.pause(origin + 16s);
+    clock.resume(origin + 26s);
+    assert(clock.ticks(origin + 27s) == 9 * frequency);
     std::cout << "CPU, trap, timer and sector tests passed\n";
 }
