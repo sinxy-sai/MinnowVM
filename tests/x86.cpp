@@ -44,6 +44,22 @@ int main() {
         } catch (const std::runtime_error &) {
         }
     };
+    auto profile = o;
+    profile.cpu_model = "Haswell-v4";
+    profile.machine = "pc-i440fx-10.0";
+    profile.iops = 200;
+    profile.affinity = "2,3";
+    profile.sandbox = true;
+    args = qemuCommand(profile);
+    assert(has("Haswell-v4") && has("pc-i440fx-10.0,accel=tcg") && has("-sandbox"));
+    assert(has("file=/tmp/cloud,,one.qcow2,if=virtio,cache=none,format=qcow2,iops=200"));
+    profile.affinity = "1,1";
+    rejects(profile);
+    profile.affinity = "1";
+    profile.cpu_model = "host";
+    rejects(profile);
+    profile.cpu_model = "qemu64,+feature";
+    rejects(profile);
     auto bad = o;
     bad.variables.clear();
     rejects(bad);

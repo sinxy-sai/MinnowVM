@@ -1,9 +1,12 @@
 #include "options.hpp"
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
 #include <cstring>
 #include <filesystem>
+#include <sched.h>
 #include <stdexcept>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -19,6 +22,27 @@ static std::string fileArg(const std::string &file) {
     }
     return "file=" + escaped;
 }
+static cpu_set_t affinity(const std::string &list) {
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    size_t i = 0;
+    while (i < list.size()) {
+        unsigned n = 0;
+        const auto *end = list.data() + list.size();
+        auto [p, ec] = std::from_chars(list.data() + i, end, n);
+        if (ec != std::errc{} || n >= CPU_SETSIZE || CPU_ISSET(n, &cpus) ||
+            (p != end && (*p != ',' || p + 1 == end)))
+            throw std::runtime_error("invalid CPU affinity list");
+        CPU_SET(n, &cpus);
+        i = p - list.data() + 1;
+    }
+    return cpus;
+}
+static bool modelName(const std::string &s) {
+    return !s.empty() && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '-' || c == '.' || c == '_';
+    });
+}
 std::vector<std::string> qemuCommand(const Options &o) {
     if (o.accel != "auto" && o.accel != "kvm" && o.accel != "tcg")
         throw std::runtime_error("expected auto, tcg or kvm");
@@ -29,13 +53,21 @@ std::vector<std::string> qemuCommand(const Options &o) {
             throw std::runtime_error("invalid MAC address");
     if (o.limit || !o.dtb.empty() || (o.incoming && o.control < 0))
         throw std::runtime_error("unsupported x86 option or missing incoming QMP connection");
+    if (!modelName(o.cpu_model) || !modelName(o.machine) ||
+        (o.machine != "pc" && o.machine != "q35" && o.machine.rfind("pc-i440fx-", 0) != 0 &&
+         o.machine.rfind("pc-q35-", 0) != 0))
+        throw std::runtime_error("expected a PC machine and CPU model name");
+    if (o.cpu_model == "host" && o.accel != "kvm")
+        throw std::runtime_error("host CPU requires explicit KVM");
+    if (!o.affinity.empty())
+        affinity(o.affinity);
     std::string accel = o.accel == "auto" ? "kvm:tcg" : o.accel;
     std::vector<std::string> a{
         o.qemu,
         "-machine",
-        "pc,accel=" + accel,
+        o.machine + ",accel=" + accel,
         "-cpu",
-        "qemu64",
+        o.cpu_model,
         "-no-user-config",
         "-nodefaults",
         "-display",
@@ -49,6 +81,10 @@ std::vector<std::string> qemuCommand(const Options &o) {
         "-smp",
         std::to_string(o.cpus),
     };
+    if (o.sandbox)
+        a.insert(a.end(),
+                 {"-sandbox",
+                  "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"});
     if (o.format != "raw" && o.format != "qcow2")
         throw std::runtime_error("unsupported disk format");
     if (o.firmware.empty() != o.variables.empty())
@@ -69,7 +105,8 @@ std::vector<std::string> qemuCommand(const Options &o) {
                  {"-drive", fileArg(o.firmware) + ",if=pflash,unit=0,format=raw,readonly=on",
                   "-drive", fileArg(o.variables) + ",if=pflash,unit=1,format=raw"});
     if (!o.disk.empty())
-        a.insert(a.end(), {"-drive", fileArg(o.disk) + ",if=virtio,cache=none,format=" + o.format});
+        a.insert(a.end(), {"-drive", fileArg(o.disk) + ",if=virtio,cache=none,format=" + o.format +
+                                         (o.iops ? ",iops=" + std::to_string(o.iops) : "")});
     if (!o.data_disk.empty())
         a.insert(a.end(), {"-drive", fileArg(o.data_disk) + ",if=virtio,cache=none,format=raw"});
     if (!o.iso.empty())
@@ -101,6 +138,13 @@ std::vector<std::string> qemuCommand(const Options &o) {
 }
 void runX86(const Options &o) {
     auto args = qemuCommand(o);
+    if (!o.affinity.empty()) {
+        auto set = affinity(o.affinity);
+        cpu_set_t actual;
+        if (sched_setaffinity(0, sizeof(set), &set) ||
+            sched_getaffinity(0, sizeof(actual), &actual) || !CPU_EQUAL(&set, &actual))
+            throw std::runtime_error("requested physical CPUs unavailable");
+    }
     if (o.managed && prctl(PR_SET_PDEATHSIG, SIGKILL))
         throw std::runtime_error("cannot monitor parent");
     std::vector<char *> argv;
