@@ -111,3 +111,7 @@ build/minnowvm --arch x86_64 --memory 2048 --cpus 2 \
 ```
 
 首次从光盘启动，安装后再次启动时移除 `--iso`，保留每台机器私有的 VARS。省略两个 UEFI 参数使用 BIOS。已有云盘可直接启动，`--seed FILE` 可附加只读 NoCloud ISO。VNC 与可选的 qemu-guest-agent 仅使用本地套接字，需保护所在目录。原有 `--kernel` 直启和 RV32 路径保留。
+
+### x86 兼容性与进程限制
+
+可用 --machine pc-i440fx-10.0 --cpu-model qemu64 固定机型和 CPU 基线。请先在各节点检查 QEMU 可用机型。host 模型仅允许 --accel kvm。--sandbox 使用 QEMU 的 seccomp 限制，宿主缺少支持时启动失败。--pin-cpus 2,3 限制整个进程及子线程的物理 CPU 集合，若请求与实际可用集合不一致则退出。--disk-iops 2000 给系统盘设置每秒操作数上限。裸 QEMU 默认配置保持不变。

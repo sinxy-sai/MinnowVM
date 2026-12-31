@@ -26,10 +26,16 @@ static Options parse(int argc, char **argv) {
                          "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
                          "         [--control-fd FD] [--data-disk FILE]\n         [--arch x86_64 "
                          "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n"
+                         "x86 profile: [--machine NAME --cpu-model MODEL --sandbox]\n"
+                         "             [--pin-cpus LIST --disk-iops N]\n"
                          "x86 boot: --disk FILE [--disk-format raw|qcow2] [--iso FILE]\n"
                          "          [--uefi CODE --uefi-vars VARS] [--seed ISO] [--vnc SOCKET] "
                          "[--guest-agent SOCKET]\n";
             std::exit(0);
+        }
+        if (k == "--sandbox") {
+            o.sandbox = true;
+            continue;
         }
         if (k == "--managed") {
             o.managed = true;
@@ -60,6 +66,14 @@ static Options parse(int argc, char **argv) {
             o.accel = v;
         else if (k == "--initrd")
             o.initrd = v;
+        else if (k == "--machine")
+            o.machine = v;
+        else if (k == "--cpu-model")
+            o.cpu_model = v;
+        else if (k == "--pin-cpus")
+            o.affinity = v;
+        else if (k == "--disk-iops")
+            number(o.iops);
         else if (k == "--mac")
             o.mac = v;
         else if (k == "--qemu")
@@ -99,7 +113,12 @@ static Options parse(int argc, char **argv) {
     }
     if (o.args.size() > 4096 || (o.arch != "rv32" && o.arch != "x86_64"))
         throw std::runtime_error("expected valid arguments and --arch rv32 or x86_64");
+    if (o.iops > 10000000)
+        throw std::runtime_error("excessive disk IOPS limit");
     if (o.arch == "rv32") {
+        if (o.sandbox || o.cpu_model != "qemu64" || o.machine != "pc" || !o.affinity.empty() ||
+            o.iops)
+            throw std::runtime_error("x86 hardware options require --arch x86_64");
         if (o.kernel.empty() || o.format != "raw" || !o.iso.empty() || !o.firmware.empty() ||
             !o.variables.empty() || !o.seed.empty() || !o.vnc.empty() || !o.agent.empty())
             throw std::runtime_error(
