@@ -22,15 +22,17 @@ static Options parse(int argc, char **argv) {
             std::exit(0);
         }
         if (k == "--help") {
-            std::cout << "minnowvm --kernel FILE [--memory MiB] [--disk FILE] [--dtb FILE]\n"
-                         "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
-                         "         [--control-fd FD] [--data-disk FILE]\n         [--arch x86_64 "
-                         "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n"
-                         "x86 profile: [--machine NAME --cpu-model MODEL --sandbox]\n"
-                         "             [--pin-cpus LIST --disk-iops N]\n"
-                         "x86 boot: --disk FILE [--disk-format raw|qcow2] [--iso FILE]\n"
-                         "          [--uefi CODE --uefi-vars VARS] [--seed ISO] [--vnc SOCKET] "
-                         "[--guest-agent SOCKET]\n";
+            std::cout
+                << "minnowvm --kernel FILE [--memory MiB] [--disk FILE] [--dtb FILE]\n"
+                   "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
+                   "         [--control-fd FD] [--data-disk FILE]\n         [--arch x86_64 "
+                   "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n"
+                   "x86 profile: [--machine NAME --cpu-model MODEL --sandbox]\n"
+                   "             [--pin-cpus LIST --disk-iops N --numa-nodes N --hugepages DIR]\n"
+                   "             [--vfio BDF --tpm SOCKET --tap-fds FD:FD]\n"
+                   "x86 boot: --disk FILE [--disk-format raw|qcow2] [--iso FILE]\n"
+                   "          [--uefi CODE --uefi-vars VARS] [--seed ISO] [--vnc SOCKET] "
+                   "[--guest-agent SOCKET]\n";
             std::exit(0);
         }
         if (k == "--sandbox") {
@@ -74,6 +76,16 @@ static Options parse(int argc, char **argv) {
             o.affinity = v;
         else if (k == "--disk-iops")
             number(o.iops);
+        else if (k == "--numa-nodes")
+            number(o.nodes);
+        else if (k == "--hugepages")
+            o.hugepages = v;
+        else if (k == "--tpm")
+            o.tpm = v;
+        else if (k == "--vfio")
+            o.vfio = v;
+        else if (k == "--tap-fds")
+            o.tap = v;
         else if (k == "--mac")
             o.mac = v;
         else if (k == "--qemu")
@@ -117,7 +129,8 @@ static Options parse(int argc, char **argv) {
         throw std::runtime_error("excessive disk IOPS limit");
     if (o.arch == "rv32") {
         if (o.sandbox || o.cpu_model != "qemu64" || o.machine != "pc" || !o.affinity.empty() ||
-            o.iops)
+            o.iops || o.nodes != 1 || !o.hugepages.empty() || !o.vfio.empty() || !o.tpm.empty() ||
+            !o.tap.empty())
             throw std::runtime_error("x86 hardware options require --arch x86_64");
         if (o.kernel.empty() || o.format != "raw" || !o.iso.empty() || !o.firmware.empty() ||
             !o.variables.empty() || !o.seed.empty() || !o.vnc.empty() || !o.agent.empty())
