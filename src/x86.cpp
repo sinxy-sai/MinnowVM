@@ -8,7 +8,7 @@
 #include <sys/prctl.h>
 #include <unistd.h>
 namespace minnow {
-static std::string diskArg(const std::string &file) {
+static std::string fileArg(const std::string &file) {
     // QEMU treats commas as suboption separators, even without a shell.
     auto path = std::filesystem::absolute(file).string();
     std::string escaped;
@@ -17,7 +17,7 @@ static std::string diskArg(const std::string &file) {
             escaped += ',';
         escaped += c;
     }
-    return "file=" + escaped + ",if=virtio,format=raw,cache=none";
+    return "file=" + escaped;
 }
 std::vector<std::string> qemuCommand(const Options &o) {
     if (o.accel != "auto" && o.accel != "kvm" && o.accel != "tcg")
@@ -30,32 +30,62 @@ std::vector<std::string> qemuCommand(const Options &o) {
     if (o.limit || !o.dtb.empty() || (o.incoming && o.control < 0))
         throw std::runtime_error("unsupported x86 option or missing incoming QMP connection");
     std::string accel = o.accel == "auto" ? "kvm:tcg" : o.accel;
-    std::vector<std::string> a{o.qemu,
-                               "-machine",
-                               "pc,accel=" + accel,
-                               "-cpu",
-                               "qemu64",
-                               "-no-user-config",
-                               "-nodefaults",
-                               "-display",
-                               "none",
-                               "-monitor",
-                               "none",
-                               "-serial",
-                               "stdio",
-                               "-m",
-                               std::to_string(o.memory),
-                               "-smp",
-                               std::to_string(o.cpus),
-                               "-kernel",
-                               o.kernel,
-                               "-append",
-                               o.args.empty() ? "console=ttyS0 panic=-1" : o.args};
-    if (!o.initrd.empty())
-        a.insert(a.end(), {"-initrd", o.initrd});
-    for (const auto &disk : {o.disk, o.data_disk})
-        if (!disk.empty())
-            a.insert(a.end(), {"-drive", diskArg(disk)});
+    std::vector<std::string> a{
+        o.qemu,
+        "-machine",
+        "pc,accel=" + accel,
+        "-cpu",
+        "qemu64",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-m",
+        std::to_string(o.memory),
+        "-smp",
+        std::to_string(o.cpus),
+    };
+    if (o.format != "raw" && o.format != "qcow2")
+        throw std::runtime_error("unsupported disk format");
+    if (o.firmware.empty() != o.variables.empty())
+        throw std::runtime_error("UEFI requires both code and private variables");
+    if (o.kernel.empty()) {
+        if ((o.disk.empty() && o.iso.empty()) || !o.initrd.empty() || !o.args.empty())
+            throw std::runtime_error("firmware boot requires a disk or ISO and no kernel options");
+    } else {
+        if (!o.iso.empty())
+            throw std::runtime_error("choose ISO or direct kernel boot");
+        a.insert(a.end(), {"-kernel", o.kernel, "-append",
+                           o.args.empty() ? "console=ttyS0 panic=-1" : o.args});
+        if (!o.initrd.empty())
+            a.insert(a.end(), {"-initrd", o.initrd});
+    }
+    if (!o.firmware.empty())
+        a.insert(a.end(),
+                 {"-drive", fileArg(o.firmware) + ",if=pflash,unit=0,format=raw,readonly=on",
+                  "-drive", fileArg(o.variables) + ",if=pflash,unit=1,format=raw"});
+    if (!o.disk.empty())
+        a.insert(a.end(), {"-drive", fileArg(o.disk) + ",if=virtio,cache=none,format=" + o.format});
+    if (!o.data_disk.empty())
+        a.insert(a.end(), {"-drive", fileArg(o.data_disk) + ",if=virtio,cache=none,format=raw"});
+    if (!o.iso.empty())
+        a.insert(a.end(), {"-drive", fileArg(o.iso) + ",media=cdrom,format=raw,readonly=on",
+                           "-boot", "once=d"});
+    if (!o.seed.empty())
+        a.insert(a.end(), {"-drive", fileArg(o.seed) + ",media=cdrom,format=raw,readonly=on"});
+    for (const auto &socket : {o.vnc, o.agent})
+        if (!socket.empty() && (socket.front() != '/' || socket.find(',') != std::string::npos))
+            throw std::runtime_error("expected absolute local socket path without commas");
+    if (!o.vnc.empty())
+        a.insert(a.end(), {"-device", "VGA", "-vnc", "unix:" + o.vnc});
+    if (!o.agent.empty())
+        a.insert(a.end(), {"-device", "virtio-serial-pci", "-chardev",
+                           "socket,id=qga,path=" + o.agent + ",server=on,wait=off", "-device",
+                           "virtserialport,chardev=qga,name=org.qemu.guest_agent.0"});
     if (o.network >= 0)
         a.insert(a.end(), {"-netdev", "socket,id=lan,fd=" + std::to_string(o.network), "-device",
                            "virtio-net-pci,netdev=lan,romfile=,mac=" + o.mac});

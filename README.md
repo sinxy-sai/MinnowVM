@@ -95,3 +95,19 @@ build/minnowvm --arch x86_64 --memory 256 --cpus 2 --accel auto \
 x86 模式的 `--net-fd` 使用连接好的流套接字，每帧带四字节网络序长度。第一张卡接入项目网络，第二张卡用隔离的用户网络，受管模式通过 QMP 控制入站转发。传入 `--control-fd` 时等待 QMP 的 qmp_capabilities 和 cont，`--incoming` 另需 migrate-incoming。控制套接字只允许可信监管端访问。
 
 `--data-disk FILE` 在 x86 双盘配置下提供 /dev/vdb，在 RV32 上提供与第一块盘相同的 MMIO 接口，地址为 0x10003000。Harbor 的 `?` 读取第二块盘计数，`+` 改写其首扇区。请只在空白测试盘上使用。
+
+## x86 系统盘与安装介质
+
+仅使用可信的独立镜像。使用独立的可写副本，明确指定磁盘格式，避免自动探测。
+
+```sh
+qemu-img create -f qcow2 system.qcow2 20G
+cp /usr/share/OVMF/OVMF_VARS_4M.fd ./vars.fd
+mkdir -m 700 console
+build/minnowvm --arch x86_64 --memory 2048 --cpus 2 \
+  --disk system.qcow2 --disk-format qcow2 --iso install.iso \
+  --uefi /usr/share/OVMF/OVMF_CODE_4M.fd --uefi-vars vars.fd \
+  --vnc "$PWD/console/display" --guest-agent "$PWD/console/qga"
+```
+
+首次从光盘启动，安装后再次启动时移除 `--iso`，保留每台机器私有的 VARS。省略两个 UEFI 参数使用 BIOS。已有云盘可直接启动，`--seed FILE` 可附加只读 NoCloud ISO。VNC 与可选的 qemu-guest-agent 仅使用本地套接字，需保护所在目录。原有 `--kernel` 直启和 RV32 路径保留。

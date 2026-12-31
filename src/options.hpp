@@ -4,6 +4,7 @@
 namespace minnow {
 struct Options {
     std::string kernel, disk, data_disk, dtb, args;
+    std::string format = "raw", iso, firmware, variables, seed, vnc, agent;
     u32 memory = 64, cpus = 1;
     u64 limit = 0;
     int network = -1, control = -1;

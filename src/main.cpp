@@ -25,7 +25,10 @@ static Options parse(int argc, char **argv) {
             std::cout << "minnowvm --kernel FILE [--memory MiB] [--disk FILE] [--dtb FILE]\n"
                          "         [--bootargs TEXT] [--max-steps N] [--net-fd FD] [--managed]\n"
                          "         [--control-fd FD] [--data-disk FILE]\n         [--arch x86_64 "
-                         "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n";
+                         "--cpus N --accel auto|tcg|kvm --initrd FILE --qemu PATH]\n"
+                         "x86 boot: --disk FILE [--disk-format raw|qcow2] [--iso FILE]\n"
+                         "          [--uefi CODE --uefi-vars VARS] [--seed ISO] [--vnc SOCKET] "
+                         "[--guest-agent SOCKET]\n";
             std::exit(0);
         }
         if (k == "--managed") {
@@ -61,6 +64,20 @@ static Options parse(int argc, char **argv) {
             o.mac = v;
         else if (k == "--qemu")
             o.qemu = v;
+        else if (k == "--disk-format")
+            o.format = v;
+        else if (k == "--iso")
+            o.iso = v;
+        else if (k == "--uefi")
+            o.firmware = v;
+        else if (k == "--uefi-vars")
+            o.variables = v;
+        else if (k == "--seed")
+            o.seed = v;
+        else if (k == "--vnc")
+            o.vnc = v;
+        else if (k == "--guest-agent")
+            o.agent = v;
         else if (k == "--disk")
             o.disk = v;
         else if (k == "--dtb")
@@ -80,9 +97,13 @@ static Options parse(int argc, char **argv) {
         } else
             throw std::runtime_error("unknown argument " + k);
     }
-    if (o.kernel.empty() || o.args.size() > 4096 || (o.arch != "rv32" && o.arch != "x86_64"))
-        throw std::runtime_error("expected --kernel FILE and --arch rv32 or x86_64");
+    if (o.args.size() > 4096 || (o.arch != "rv32" && o.arch != "x86_64"))
+        throw std::runtime_error("expected valid arguments and --arch rv32 or x86_64");
     if (o.arch == "rv32") {
+        if (o.kernel.empty() || o.format != "raw" || !o.iso.empty() || !o.firmware.empty() ||
+            !o.variables.empty() || !o.seed.empty() || !o.vnc.empty() || !o.agent.empty())
+            throw std::runtime_error(
+                "RV32 requires --kernel and raw disks without x86 peripherals");
         if (o.memory < 2 || o.memory > 512 || o.cpus != 1 || o.incoming || !o.initrd.empty())
             throw std::runtime_error("RV32 requires a flat image, one CPU and 2..512 MiB");
         if (o.args.empty())
