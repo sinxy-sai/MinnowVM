@@ -60,6 +60,38 @@ int main() {
     rejects(profile);
     profile.cpu_model = "qemu64,+feature";
     rejects(profile);
+    auto hw = o;
+    hw.nodes = 2;
+    hw.hugepages = "/mnt/huge";
+    hw.network = -1;
+    hw.tap = "5:6";
+    hw.tpm = "/run/tpm";
+    hw.vfio = "0000:03:00.1";
+    hw.accel = "kvm";
+    rejects(hw);
+    hw.incoming = false;
+    args = qemuCommand(hw);
+    assert(has("node,nodeid=1,cpus=1,memdev=mem1") &&
+           has("memory-backend-file,mem-path=/mnt/huge,prealloc=on,share=on,id=mem0,size=128M"));
+    assert(has("vfio-pci,host=0000:03:00.1") && has("tap,id=lan,fds=5:6") &&
+           has("tpm-tis,tpmdev=tpm0"));
+    for (const auto &list : {"3:", "3:3", "3:4", "3:1", "3:5:6", "3,5"}) {
+        auto invalid = hw;
+        invalid.tap = list;
+        rejects(invalid);
+    }
+    auto invalid = hw;
+    invalid.nodes = 3;
+    rejects(invalid);
+    invalid = hw;
+    invalid.accel = "auto";
+    rejects(invalid);
+    invalid = hw;
+    invalid.tpm = "/tmp/a,x";
+    rejects(invalid);
+    invalid = hw;
+    invalid.vfio = "0000:00:20.0";
+    rejects(invalid);
     auto bad = o;
     bad.variables.clear();
     rejects(bad);

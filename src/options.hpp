@@ -10,7 +10,8 @@ struct Options {
     int network = -1, control = -1;
     bool managed = false, incoming = false, sandbox = false;
     std::string cpu_model = "qemu64", machine = "pc", affinity;
-    u32 iops = 0;
+    u32 iops = 0, nodes = 1;
+    std::string hugepages, vfio, tpm, tap;
     std::string arch = "rv32", qemu = "qemu-system-x86_64", initrd, accel = "auto",
                 mac = "52:54:00:12:34:56";
 };

@@ -115,3 +115,9 @@ build/minnowvm --arch x86_64 --memory 2048 --cpus 2 \
 ### x86 兼容性与进程限制
 
 可用 --machine pc-i440fx-10.0 --cpu-model qemu64 固定机型和 CPU 基线。请先在各节点检查 QEMU 可用机型。host 模型仅允许 --accel kvm。--sandbox 使用 QEMU 的 seccomp 限制，宿主缺少支持时启动失败。--pin-cpus 2,3 限制整个进程及子线程的物理 CPU 集合，若请求与实际可用集合不一致则退出。--disk-iops 2000 给系统盘设置每秒操作数上限。裸 QEMU 默认配置保持不变。
+
+### 专用宿主设备
+
+--numa-nodes 2 平分虚拟 CPU 和内存。宿主拓扑与内存亲和性需另行规划。--hugepages /mnt/huge 要求预先挂载 hugetlbfs 并预留对齐的页。--tap-fds 5:6 使用父进程已打开的同一个多队列 TAP 设备，每队列一个文件描述符，与 --net-fd 互斥。管理员须在外部网桥落实隔离策略。
+
+独占的 --vfio 0000:03:00.1 要求 --accel kvm、IOMMU 及管理员事先绑定的安全设备组。--tpm /run/myvm/swtpm.sock 连接独立的 swtpm 控制套接字，需单独保护与备份状态。TPM 设备本身不启用 Secure Boot。直通、TAP 与 TPM 仅供可信本机启动，禁用迁入，勿通过租户输入指定设备。生产硬件仍需逐项验证。
